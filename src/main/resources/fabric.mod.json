@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "subgoal",
+  "version": "2.0.0",
+  "name": "Sub Goal",
+  "description": "Subscriber goal bar for live streams",
+  "environment": "*",
+  "entrypoints": { "main": ["com.noxeryn.goal.SubGoal"], "client": ["com.noxeryn.goal.SubGoalClient"] },
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "fabric-api": "*", "java": ">=25" }
+}
