@@ -21,8 +21,8 @@ public class Pilot implements ClientModInitializer {
     };
 
     private KeyMapping held;
-    private int holdTicks, inventoryTicks, fightTicks, step = -1, caveTicks;
-    private boolean sent, searching;
+    private int holdTicks, inventoryTicks, attackWait, step = -1, caveTicks;
+    private boolean sent, searching, fighting;
 
     @Override
     public void onInitializeClient() {
@@ -38,7 +38,7 @@ public class Pilot implements ClientModInitializer {
         if (inventoryTicks > 0 && --inventoryTicks == 0 && client.gui.screen() instanceof InventoryScreen) {
             client.gui.setScreen(null);
         }
-        if (fightTicks > 0 && --fightTicks % 12 == 0) attack(client);
+        if (fighting) fight(client);
         if (step >= 0) autoPlay(client);
         if (searching) lookForVillage(client);
     }
@@ -53,7 +53,13 @@ public class Pilot implements ClientModInitializer {
                 client.gui.setScreen(new InventoryScreen(client.player));
                 inventoryTicks = 60;
             }
-            case "قاتل" -> fightTicks = 200;
+            case "قاتل" -> {
+                step = -1;
+                searching = false;
+                send(client, "#stop");
+                chooseWeapon(client);
+                fighting = true;
+            }
             case "كل" -> eat(client);
             case "خشب" -> send(client, "#mine oak_log birch_log spruce_log");
             case "بيكاكس" -> send(client, "/craft wooden_pickaxe");
@@ -73,7 +79,7 @@ public class Pilot implements ClientModInitializer {
             default -> { // وقف
                 step = -1;
                 searching = false;
-                fightTicks = 0;
+                if (fighting) stopFighting(client);
                 send(client, "#stop");
                 send(client, "/cancel");
             }
@@ -92,12 +98,60 @@ public class Pilot implements ClientModInitializer {
         else client.player.connection.sendChat(text);
     }
 
-    private void attack(Minecraft client) {
+    // goes to the nearest monster it can see, until none are left within 24 blocks
+    private void fight(Minecraft client) {
+        if (client.gui.screen() != null) return;
+        var player = client.player;
+        Entity target = null;
+        float best = 24f;
         for (Entity e : client.level.entitiesForRendering()) {
-            if (e instanceof Enemy && e.isAlive() && client.player.distanceTo(e) < 3.5f) {
-                client.gameMode.attack(client.player, e);
-                client.player.swing(InteractionHand.MAIN_HAND);
-                return;
+            String id = e.getType().getDescriptionId();
+            // these two are calm until you hit them
+            if (!(e instanceof Enemy) || !e.isAlive() || id.endsWith(".enderman") || id.endsWith(".zombified_piglin")) continue;
+            float distance = player.distanceTo(e);
+            if (distance < best && player.hasLineOfSight(e)) {
+                best = distance;
+                target = e;
+            }
+        }
+        if (target == null) {
+            stopFighting(client);
+            return;
+        }
+        double dx = target.getX() - player.getX();
+        double dz = target.getZ() - player.getZ();
+        double dy = target.getY() + target.getBbHeight() * 0.7 - player.getEyeY();
+        player.setYRot((float) Math.toDegrees(Math.atan2(-dx, dz)));
+        player.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))));
+
+        if (attackWait > 0) attackWait--;
+        // step back from a creeper after each hit so it does not explode
+        boolean retreat = target.getType().getDescriptionId().endsWith(".creeper") && attackWait > 0 && best < 5f;
+        client.options.keyUp.setDown(!retreat && best > 2.5f);
+        client.options.keyDown.setDown(retreat);
+        client.options.keyJump.setDown(player.horizontalCollision || player.isInWater());
+        if (best < 3f && attackWait == 0) {
+            client.gameMode.attack(player, target);
+            player.swing(InteractionHand.MAIN_HAND);
+            attackWait = 13;
+        }
+    }
+
+    private void stopFighting(Minecraft client) {
+        fighting = false;
+        client.options.keyUp.setDown(false);
+        client.options.keyDown.setDown(false);
+        client.options.keyJump.setDown(false);
+    }
+
+    private void chooseWeapon(Minecraft client) {
+        var inventory = client.player.getInventory();
+        for (String kind : new String[] {"_sword", "_axe"}) {
+            for (int i = 0; i < 9; i++) {
+                if (inventory.getItem(i).getItem().getDescriptionId().endsWith(kind)) {
+                    inventory.setSelectedSlot(i);
+                    return;
+                }
             }
         }
     }
